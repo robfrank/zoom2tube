@@ -39,18 +39,28 @@ final class Fakes {
     static final class Source implements RecordingSource {
         final List<Meeting> meetings = new ArrayList<>();
         final List<List<LocalDate>> ranges = new ArrayList<>();
+        final List<String> downloads = new ArrayList<>();
+        boolean dated = true;
+
+        @Override
+        public boolean listsByDate() {
+            return dated;
+        }
 
         @Override
         public List<Meeting> list(LocalDate from, LocalDate to) {
             ranges.add(List.of(from, to));
-            return meetings.stream().filter(m -> {
+            return meetings.stream().filter(m -> !dated || inRange(m, from, to)).toList();
+        }
+
+        private static boolean inRange(Meeting m, LocalDate from, LocalDate to) {
                 LocalDate day = LocalDate.ofInstant(m.start(), ZoneOffset.UTC);
                 return !day.isBefore(from) && !day.isAfter(to);
-            }).toList();
         }
 
         @Override
         public void download(RecordingFile file, Path target) {
+            downloads.add(file.id());
             try {
                 Files.writeString(target, "mp4");
             } catch (IOException e) {

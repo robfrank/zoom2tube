@@ -6,6 +6,7 @@ import dev.robfrank.zoom2tube.domain.SegmentPlanner;
 import dev.robfrank.zoom2tube.domain.SyncEntry;
 import dev.robfrank.zoom2tube.domain.SyncState;
 import dev.robfrank.zoom2tube.domain.SyncStatus;
+import dev.robfrank.zoom2tube.port.in.SyncProgress;
 import dev.robfrank.zoom2tube.port.in.SyncRecordings;
 import dev.robfrank.zoom2tube.port.in.SyncReport;
 import dev.robfrank.zoom2tube.port.in.SyncRequest;
@@ -40,18 +41,26 @@ public final class SyncService implements SyncRecordings {
     private static final int MAX_DAYS_PER_REQUEST = 30;
     private static final int OVERLAP_DAYS = 7;
 
-    private final RecordingSource source;
+    private final List<RecordingSource> sources;
     private final VideoPublisher publisher;
     private final SyncStateStore store;
     private final Clock clock;
     private final Path workDir;
 
-    private record Ready(PlannedSegment segment, String key) {
+    private record Listed(Meeting meeting, RecordingSource source) {
+    }
+
+    private record Ready(PlannedSegment segment, String key, RecordingSource source) {
     }
 
     public SyncService(RecordingSource source, VideoPublisher publisher, SyncStateStore store, Clock clock,
             Path workDir) {
-        this.source = source;
+        this(List.of(source), publisher, store, clock, workDir);
+    }
+
+    public SyncService(List<RecordingSource> sources, VideoPublisher publisher, SyncStateStore store, Clock clock,
+            Path workDir) {
+        this.sources = List.copyOf(sources);
         this.publisher = publisher;
         this.store = store;
         this.clock = clock;
@@ -59,16 +68,16 @@ public final class SyncService implements SyncRecordings {
     }
 
     @Override
-    public SyncReport sync(SyncRequest request) {
+    public SyncReport sync(SyncRequest request, SyncProgress progress) {
         if (request.dryRun()) {
-            return run(request);
+            return run(request, progress);
         }
         try (var lock = store.lock()) {
-            return run(request);
+            return run(request, progress);
         }
     }
 
-    private SyncReport run(SyncRequest request) {
+    private SyncReport run(SyncRequest request, SyncProgress progress) {
         SyncState loaded = store.load();
         Map<String, SyncEntry> entries = new LinkedHashMap<>(loaded.entries());
         Instant now = clock.instant();
@@ -83,7 +92,7 @@ public final class SyncService implements SyncRecordings {
         }
 
         LocalDate from = listingStart(loaded.lastListing(), entries, startDate, request.since());
-        List<Meeting> meetings = list(from, today);
+        List<Listed> meetings = list(from, today);
 
         List<String> uploaded = new ArrayList<>();
         List<String> wouldUpload = new ArrayList<>();
@@ -92,7 +101,8 @@ public final class SyncService implements SyncRecordings {
         List<Ready> ready = new ArrayList<>();
         Set<String> listed = new HashSet<>();
 
-        for (Meeting meeting : meetings) {
+        for (Listed found : meetings) {
+            Meeting meeting = found.meeting();
             List<PlannedSegment> segments = SegmentPlanner.plan(meeting, clock.getZone());
             Set<String> meetingFiles = segments.stream()
                     .flatMap(segment -> segment.fileIds().stream())
@@ -107,13 +117,13 @@ public final class SyncService implements SyncRecordings {
                 String key = track(meeting, segment, earlier, entries);
                 listed.add(key);
                 if (segment.ready()) {
-                    ready.add(new Ready(segment, key));
+                    ready.add(new Ready(segment, key, found.source()));
                 } else {
                     waiting.add(segment.details().title());
                 }
             }
         }
-        markGone(entries, listed, from, today, failed);
+        markGone(entries, listed, startDate, from, today, failed);
         ready.sort(Comparator.comparing(r -> r.segment().chosen().start()));
 
         if (request.dryRun()) {
@@ -127,21 +137,25 @@ public final class SyncService implements SyncRecordings {
         for (Ready next : ready) {
             String id = next.key();
             String title = next.segment().details().title();
+            progress.started(title);
             try {
-                PublishedVideo video = publish(next.segment(), id, state);
+                PublishedVideo video = publish(next, state);
                 boolean unlisted = "unlisted".equals(video.privacy());
                 String problem = unlisted ? null : "YouTube set privacy to " + video.privacy();
                 update(state, id, SyncStatus.UPLOADED, video.videoId(), problem);
                 (unlisted ? uploaded : failed).add(title);
+                progress.finished(title, video.videoId());
             } catch (PublishLimitException e) {
                 update(state, id, SyncStatus.PENDING, null, e.getMessage());
                 stoppedBecause = e.getMessage();
+                progress.failed(title, e.getMessage());
                 break;
             } catch (AuthFailedException e) {
                 throw e;
             } catch (RuntimeException e) {
                 update(state, id, SyncStatus.FAILED, null, e.getMessage());
                 failed.add(title);
+                progress.failed(title, e.getMessage());
             }
         }
         return new SyncReport(uploaded, wouldUpload, failed, waiting, stoppedBecause);
@@ -162,11 +176,17 @@ public final class SyncService implements SyncRecordings {
         return from.isBefore(startDate) ? startDate : from;
     }
 
-    private List<Meeting> list(LocalDate from, LocalDate to) {
-        List<Meeting> meetings = new ArrayList<>();
-        for (LocalDate start = from; !start.isAfter(to); start = start.plusDays(MAX_DAYS_PER_REQUEST)) {
-            LocalDate end = start.plusDays(MAX_DAYS_PER_REQUEST - 1);
-            meetings.addAll(source.list(start, end.isAfter(to) ? to : end));
+    private List<Listed> list(LocalDate from, LocalDate to) {
+        List<Listed> meetings = new ArrayList<>();
+        for (RecordingSource source : sources) {
+            if (!source.listsByDate()) {
+                source.list(from, to).forEach(m -> meetings.add(new Listed(m, source)));
+                continue;
+            }
+            for (LocalDate start = from; !start.isAfter(to); start = start.plusDays(MAX_DAYS_PER_REQUEST)) {
+                LocalDate end = start.plusDays(MAX_DAYS_PER_REQUEST - 1);
+                source.list(start, end.isAfter(to) ? to : end).forEach(m -> meetings.add(new Listed(m, source)));
+            }
         }
         return meetings;
     }
@@ -208,20 +228,24 @@ public final class SyncService implements SyncRecordings {
         return key;
     }
 
-    private static void markGone(Map<String, SyncEntry> entries, Set<String> listed, LocalDate from, LocalDate to,
-            List<String> failed) {
+    private static void markGone(Map<String, SyncEntry> entries, Set<String> listed, LocalDate startDate,
+            LocalDate from, LocalDate to, List<String> failed) {
         entries.replaceAll((id, e) -> {
             LocalDate day = day(e.meetingStart());
-            if (!unfinished(e) || listed.contains(id) || day.isBefore(from) || day.isAfter(to)) {
+            // Only an undated source has entries before the start date, and it is always listed whole.
+            boolean covered = day.isBefore(startDate) || !day.isBefore(from) && !day.isAfter(to);
+            if (!unfinished(e) || listed.contains(id) || !covered) {
                 return e;
             }
             failed.add(e.title());
             return new SyncEntry(id, e.meetingUuid(), e.meetingStart(), e.segmentStart(), e.title(), SyncStatus.GONE, null,
-                    "no longer in Zoom", e.attemptedAt());
+                    "no longer in the source", e.attemptedAt());
         });
     }
 
-    private PublishedVideo publish(PlannedSegment segment, String id, SyncState state) {
+    private PublishedVideo publish(Ready next, SyncState state) {
+        PlannedSegment segment = next.segment();
+        String id = next.key();
         SyncEntry entry = state.entries().get(id);
         Instant attemptedAt = entry.attemptedAt();
         if (attemptedAt != null) {
@@ -244,7 +268,7 @@ public final class SyncService implements SyncRecordings {
             Path dir = Files.createTempDirectory(workDir, "zoom2tube-");
             Path video = dir.resolve("recording.mp4");
             try {
-                source.download(segment.chosen(), video);
+                next.source().download(segment.chosen(), video);
                 return publisher.upload(video, segment.details());
             } finally {
                 Files.deleteIfExists(video);

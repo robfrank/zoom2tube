@@ -2,11 +2,14 @@ package dev.robfrank.zoom2tube.adapter.in.cli;
 
 import dev.robfrank.zoom2tube.domain.SyncEntry;
 import dev.robfrank.zoom2tube.domain.SyncState;
+import dev.robfrank.zoom2tube.port.in.SyncProgress;
 import dev.robfrank.zoom2tube.port.in.SyncReport;
 import dev.robfrank.zoom2tube.port.in.SyncRequest;
 import dev.robfrank.zoom2tube.port.out.AuthFailedException;
 import java.io.PrintWriter;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.Objects;
 import picocli.CommandLine;
@@ -19,6 +22,8 @@ import picocli.CommandLine.Spec;
 @Command(name = "zoom2tube", mixinStandardHelpOptions = true,
         description = "Copies Zoom cloud recordings to YouTube as unlisted videos.")
 public final class Cli implements Runnable {
+
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final ProfileServices services;
 
@@ -64,8 +69,7 @@ public final class Cli implements Runnable {
             @Option(names = "--dry-run", description = "List what would be uploaded; change nothing.") boolean dryRun,
             @Option(names = "--since", paramLabel = "yyyy-mm-dd",
                     description = "Also include recordings from this date.") LocalDate since) {
-        SyncReport report = services.sync(profile).sync(new SyncRequest(dryRun, since));
-        report.uploaded().forEach(t -> out().println("Uploaded: " + t));
+        SyncReport report = services.sync(profile).sync(new SyncRequest(dryRun, since), progress());
         report.wouldUpload().forEach(t -> out().println("Would upload: " + t));
         report.waiting().forEach(t -> out().println("Still processing in Zoom: " + t));
         report.failed().forEach(t -> out().println("Failed: " + t));
@@ -89,6 +93,29 @@ public final class Cli implements Runnable {
                 .sorted(Comparator.comparing(SyncEntry::meetingStart))
                 .forEach(e -> out().println(String.join("  ", e.status().name(), e.title(),
                         Objects.toString(e.videoId(), "-"), Objects.toString(e.lastError(), ""))));
+    }
+
+    private SyncProgress progress() {
+        return new SyncProgress() {
+            @Override
+            public void started(String title) {
+                log("Uploading: " + title);
+            }
+
+            @Override
+            public void finished(String title, String videoId) {
+                log("Uploaded: " + title + " (https://youtu.be/" + videoId + ")");
+            }
+
+            @Override
+            public void failed(String title, String reason) {
+                log("Upload failed: " + title + ": " + reason);
+            }
+        };
+    }
+
+    private void log(String message) {
+        out().println(LocalDateTime.now().format(TIME) + " " + message);
     }
 
     private PrintWriter out() {

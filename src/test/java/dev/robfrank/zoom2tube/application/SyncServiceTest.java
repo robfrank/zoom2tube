@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.robfrank.zoom2tube.domain.Meeting;
 import dev.robfrank.zoom2tube.domain.SyncEntry;
 import dev.robfrank.zoom2tube.domain.SyncState;
+import dev.robfrank.zoom2tube.port.in.SyncProgress;
 import dev.robfrank.zoom2tube.port.in.SyncReport;
 import dev.robfrank.zoom2tube.port.in.SyncRequest;
 import dev.robfrank.zoom2tube.port.out.PublishLimitException;
@@ -23,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,12 +40,30 @@ class SyncServiceTest {
     private final Fakes.Publisher publisher = new Fakes.Publisher();
     private final Fakes.Store store = new Fakes.Store();
 
+    private final List<String> events = new ArrayList<>();
+    private final SyncProgress progress = new SyncProgress() {
+        @Override
+        public void started(String title) {
+            events.add("started " + title);
+        }
+
+        @Override
+        public void finished(String title, String videoId) {
+            events.add("finished " + title + " " + videoId);
+        }
+
+        @Override
+        public void failed(String title, String reason) {
+            events.add("failed " + title + " " + reason);
+        }
+    };
+
     @TempDir
     Path workDir;
 
     private SyncReport sync(SyncRequest request) {
         Clock clock = Clock.fixed(Instant.parse("2026-12-14T12:00:00Z"), ZoneOffset.UTC);
-        return new SyncService(source, publisher, store, clock, workDir).sync(request);
+        return new SyncService(source, publisher, store, clock, workDir).sync(request, progress);
     }
 
     private SyncReport sync() {
@@ -61,6 +81,51 @@ class SyncServiceTest {
 
         assertThat(sync().uploaded()).containsExactly("Meeting new - 2026-12-14");
         assertThat(store.state.startDate()).isEqualTo(LocalDate.parse("2026-12-14"));
+    }
+
+    @Test
+    void reportsStartAndEndOfEachUpload() {
+        source.meetings.add(meeting("a", TODAY));
+        source.meetings.add(meeting("b", "2026-12-14T10:00:00Z"));
+        publisher.failures.put("zoom-id:b", new IllegalStateException("boom"));
+
+        sync();
+
+        assertThat(events).containsExactly(
+                "started Meeting a - 2026-12-14", "finished Meeting a - 2026-12-14 yt-1",
+                "started Meeting b - 2026-12-14", "failed Meeting b - 2026-12-14 boom");
+    }
+
+    @Test
+    void undatedSourceIsUploadedWholeWhileCloudKeepsItsStartDate() {
+        var folder = new Fakes.Source();
+        folder.dated = false;
+        folder.meetings.add(meeting("local", "2026-09-01T09:00:00Z"));
+        source.meetings.add(meeting("old", "2026-09-01T10:00:00Z"));
+        source.meetings.add(meeting("new", TODAY));
+        Clock clock = Clock.fixed(Instant.parse("2026-12-14T12:00:00Z"), ZoneOffset.UTC);
+        var service = new SyncService(List.of(source, folder), publisher, store, clock, workDir);
+
+        SyncReport report = service.sync(new SyncRequest(false, null), progress);
+
+        assertThat(report.uploaded()).containsExactly("Meeting local - 2026-09-01", "Meeting new - 2026-12-14");
+        assertThat(folder.downloads).containsExactly("local");
+        assertThat(source.downloads).containsExactly("new");
+        assertThat(folder.ranges).hasSize(1);
+        assertThat(service.sync(new SyncRequest(false, null), progress).uploaded()).isEmpty();
+    }
+
+    @Test
+    void deletedUndatedRecordingThatWasNeverUploadedIsGone() {
+        source.dated = false;
+        source.meetings.add(meeting("local", "2026-09-01T09:00:00Z"));
+        publisher.failures.put("zoom-id:local", new IllegalStateException("boom"));
+        sync();
+        source.meetings.clear();
+
+        sync();
+
+        assertThat(entry("local").status()).isEqualTo(GONE);
     }
 
     @Test
