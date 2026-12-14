@@ -1,0 +1,61 @@
+# Merges a Dependabot pull request once a user with write access has approved it
+# and the CI build has passed. Adapted from ArcadeData/arcadedb-drivers.
+name: Dependabot auto-merge
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.review.state == 'approved' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR: ${{ github.event.pull_request.number }}
+      REVIEWER: ${{ github.event.review.user.login }}
+    steps:
+      - name: Decide whether this PR may be merged
+        id: guard
+        run: |
+          set -euo pipefail
+          skip() { echo "$1 Leaving it open."; echo "merge=false" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          # A lookup that fails counts as no role.
+          role="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$REVIEWER/permission" --jq '.role_name')" || role=unknown
+          case "$role" in
+            admin|maintain|write) ;;
+            *) skip "$REVIEWER has role '$role', not write access." ;;
+          esac
+
+          gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json mergeable,statusCheckRollup > pr.json
+          [ "$(jq -r '.mergeable' pr.json)" != CONFLICTING ] || skip "PR conflicts with main."
+
+          # "build" is the CI job in ci.yml. Looking for it by name ignores this
+          # workflow's own check, which is still running at this point.
+          jq -e '[.statusCheckRollup[]? | select(.name == "build" and .workflowName == "CI")]
+                 | length > 0 and all(.conclusion == "SUCCESS")' pr.json >/dev/null ||
+            skip "CI has not passed; approve again once it does."
+
+          echo "merge=true" >> "$GITHUB_OUTPUT"
+
+      - name: Merge
+        if: steps.guard.outputs.merge == 'true'
+        env:
+          # Through the environment: a PR title must not be spliced into the shell.
+          TITLE: ${{ github.event.pull_request.title }}
+          # The commit that was approved. A later push makes the merge fail.
+          HEAD_SHA: ${{ github.event.review.commit_id }}
+        run: |
+          gh pr merge "$PR" -R "$GITHUB_REPOSITORY" --squash \
+            --match-head-commit "$HEAD_SHA" \
+            --subject "$TITLE (#$PR)"
