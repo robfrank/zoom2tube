@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
@@ -18,7 +19,7 @@ public record ProfileConfig(Path dir, Map<String, String> values) {
 
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]+");
     private static final List<String> KEYS = List.of("zoom.account-id", "zoom.client-id", "zoom.client-secret",
-            "zoom.user", "google.client-secrets");
+            "zoom.user", "google.client-secrets", "folder.path");
     private static final String FILE = "config.properties";
 
     public static ProfileConfig load(Path home, String profile, Map<String, String> env) {
@@ -44,7 +45,26 @@ public record ProfileConfig(Path dir, Map<String, String> values) {
         return value.strip();
     }
 
-    /** Two profiles with the same Zoom user and channel would upload everything twice. */
+    /** The local recordings folder, if set. A relative path is relative to the profile folder. */
+    public Optional<Path> folder() {
+        String path = values.get("folder.path");
+        if (path == null || path.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(dir.resolve(expand(path.strip())));
+    }
+
+    /** Cloud sync is skipped only for a folder profile with no Zoom key at all, so a half-filled one still fails. */
+    public boolean usesZoom() {
+        return folder().isEmpty() || values.entrySet().stream()
+                .anyMatch(e -> e.getKey().startsWith("zoom.") && !e.getValue().isBlank());
+    }
+
+    static String expand(String path) {
+        return path.startsWith("~/") ? System.getProperty("user.home") + path.substring(1) : path;
+    }
+
+    /** Two profiles with the same channel and the same Zoom user or folder would upload everything twice. */
     public static void rejectOverlap(Path home, String profile, Map<String, String> env) {
         ProfileConfig current = load(home, profile, env);
         String channel = current.channel();
@@ -59,10 +79,11 @@ public record ProfileConfig(Path dir, Map<String, String> values) {
                     .forEach(name -> {
                         // Environment overrides belong to this run, not to the other profile.
                         ProfileConfig other = load(home, name, Map.of());
-                        if (channel.equals(other.channel())
-                                && current.same(other, "zoom.account-id") && current.same(other, "zoom.user")) {
+                        boolean sameZoom = current.same(other, "zoom.account-id") && current.same(other, "zoom.user");
+                        boolean sameFolder = current.folder().isPresent() && current.folder().equals(other.folder());
+                        if (channel.equals(other.channel()) && (sameZoom || sameFolder)) {
                             throw new IllegalArgumentException("Profiles " + profile + " and " + name
-                                    + " use the same Zoom user and YouTube channel; keep only one of them");
+                                    + " upload the same recordings to the same YouTube channel; keep only one of them");
                         }
                     });
         } catch (IOException e) {

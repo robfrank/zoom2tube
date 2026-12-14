@@ -1,6 +1,7 @@
 package dev.robfrank.zoom2tube.bootstrap;
 
 import dev.robfrank.zoom2tube.adapter.in.cli.ProfileServices;
+import dev.robfrank.zoom2tube.adapter.out.folder.FolderRecordingSource;
 import dev.robfrank.zoom2tube.adapter.out.state.JsonSyncStateStore;
 import dev.robfrank.zoom2tube.adapter.out.youtube.YouTubeAuth;
 import dev.robfrank.zoom2tube.adapter.out.youtube.YouTubeVideoPublisher;
@@ -9,6 +10,7 @@ import dev.robfrank.zoom2tube.application.StatusService;
 import dev.robfrank.zoom2tube.application.SyncService;
 import dev.robfrank.zoom2tube.port.in.ShowStatus;
 import dev.robfrank.zoom2tube.port.in.SyncRecordings;
+import dev.robfrank.zoom2tube.port.out.RecordingSource;
 import dev.robfrank.zoom2tube.port.out.VideoPublisher;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -17,6 +19,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Map;
 
 final class DefaultProfileServices implements ProfileServices {
@@ -31,16 +35,22 @@ final class DefaultProfileServices implements ProfileServices {
 
     @Override
     public SyncRecordings sync(String profile) {
-        return request -> {
+        return (request, progress) -> {
             ProfileConfig config = ProfileConfig.load(home, profile, env);
             ProfileConfig.rejectOverlap(home, profile, env);
-            var source = new ZoomRecordingSource(URI.create("https://zoom.us"), URI.create("https://api.zoom.us/v2"),
-                    config.require("zoom.account-id"), config.require("zoom.client-id"),
-                    config.require("zoom.client-secret"), config.require("zoom.user"), Duration.ofSeconds(2));
+            var sources = new ArrayList<RecordingSource>();
+            if (config.usesZoom()) {
+                sources.add(new ZoomRecordingSource(URI.create("https://zoom.us"),
+                        URI.create("https://api.zoom.us/v2"), config.require("zoom.account-id"),
+                        config.require("zoom.client-id"), config.require("zoom.client-secret"),
+                        config.require("zoom.user"), Duration.ofSeconds(2)));
+            }
+            config.folder().ifPresent(
+                    path -> sources.add(new FolderRecordingSource(path, ZoneId.systemDefault())));
             // A dry run publishes nothing, so it works before the YouTube sign-in. A real run checks it first.
             VideoPublisher publisher = request.dryRun() ? null : new YouTubeVideoPublisher(youTube(config).client());
-            return new SyncService(source, publisher, new JsonSyncStateStore(config.dir()), Clock.systemDefaultZone(),
-                    Path.of(System.getProperty("java.io.tmpdir"))).sync(request);
+            return new SyncService(sources, publisher, new JsonSyncStateStore(config.dir()), Clock.systemDefaultZone(),
+                    Path.of(System.getProperty("java.io.tmpdir"))).sync(request, progress);
         };
     }
 
@@ -63,10 +73,7 @@ final class DefaultProfileServices implements ProfileServices {
     }
 
     private static YouTubeAuth youTube(ProfileConfig config) {
-        String path = config.require("google.client-secrets");
-        if (path.startsWith("~/")) {
-            path = System.getProperty("user.home") + path.substring(1);
-        }
+        String path = ProfileConfig.expand(config.require("google.client-secrets"));
         // Relative paths are taken from the profile directory, so cron's working directory does not matter.
         return new YouTubeAuth(config.dir().resolve(path), config.dir().resolve("token"));
     }

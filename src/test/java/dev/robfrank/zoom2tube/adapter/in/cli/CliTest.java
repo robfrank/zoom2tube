@@ -33,11 +33,15 @@ class CliTest {
             @Override
             public SyncRecordings sync(String name) {
                 profile = name;
-                return r -> {
+                return (r, progress) -> {
                     request = r;
                     if (failure != null) {
                         throw failure;
                     }
+                    report.uploaded().forEach(t -> {
+                        progress.started(t);
+                        progress.finished(t, "yt1");
+                    });
                     return report;
                 };
             }
@@ -78,6 +82,18 @@ class CliTest {
 
         assertThat(request).isEqualTo(new SyncRequest(true, LocalDate.parse("2026-09-01")));
         assertThat(out.toString()).contains("Would upload: Demo");
+    }
+
+    @Test
+    void printsStartAndFinishOfEachUploadWithTime() {
+        report = new SyncReport(List.of("Demo"), List.of(), List.of(), List.of(), null);
+
+        run("sync");
+
+        String time = "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}";
+        assertThat(out.toString().lines()).satisfiesExactly(
+                line -> assertThat(line).matches(time + " Uploading: Demo"),
+                line -> assertThat(line).matches(time + " Uploaded: Demo \\(https://youtu.be/yt1\\)"));
     }
 
     @Test

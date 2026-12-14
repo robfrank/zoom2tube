@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -62,6 +63,37 @@ class ProfileConfigTest {
     void rejectsOverlappingProfiles() throws IOException {
         write("one", "C1", "a@example.com");
         write("two", "C1", "A@Example.com");
+
+        assertThatThrownBy(() -> ProfileConfig.rejectOverlap(home, "two", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one");
+    }
+
+    @Test
+    void folderWithoutZoomKeysDisablesCloud() throws IOException {
+        Path dir = Files.createDirectories(home.resolve("profiles/default"));
+        Files.writeString(dir.resolve("config.properties"), "folder.path=~/Zoom\nzoom.account-id=\n");
+
+        var config = ProfileConfig.load(home, "default", Map.of());
+
+        assertThat(config.usesZoom()).isFalse();
+        assertThat(config.folder()).contains(Path.of(System.getProperty("user.home"), "Zoom"));
+    }
+
+    @Test
+    void anyZoomKeyOrNoFolderMeansCloud() throws IOException {
+        write("default", "C1", "a@example.com");
+
+        assertThat(ProfileConfig.load(home, "default", Map.of("ZOOM2TUBE_FOLDER_PATH", "rec")).usesZoom()).isTrue();
+        assertThat(ProfileConfig.load(home, "none", Map.of()).usesZoom()).isTrue();
+        assertThat(ProfileConfig.load(home, "default", Map.of()).folder()).isEmpty();
+    }
+
+    @Test
+    void rejectsProfilesSharingFolderAndChannel() throws IOException {
+        for (String name : new String[] {"one", "two"}) {
+            Path file = write(name, "C1", name + "@example.com");
+            Files.writeString(file, "folder.path=/rec\n", StandardOpenOption.APPEND);
+        }
 
         assertThatThrownBy(() -> ProfileConfig.rejectOverlap(home, "two", Map.of()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("one");

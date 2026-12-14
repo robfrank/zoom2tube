@@ -50,6 +50,22 @@ google.client-secrets=google-client.json
 
 Each key can be overridden by an environment variable, for example `ZOOM2TUBE_ZOOM_CLIENT_SECRET`. `ZOOM2TUBE_HOME` replaces `~/.config/zoom2tube`.
 
+## Recordings on this computer
+
+To also upload what Zoom saved locally, add:
+
+```properties
+folder.path=~/Documents/Zoom
+```
+
+Without any `zoom.*` key, only the folder is synced.
+
+- Each subfolder is a meeting, and each MP4 in it becomes a video. Your files are only read.
+- **Everything** in the folder is uploaded; the start date does not apply. Check with `sync --dry-run` first.
+- Recordings Zoom has not converted yet wait for a later run.
+- Renaming a meeting folder or file after upload uploads it again.
+- A meeting recorded both to the cloud and locally is uploaded twice.
+
 ## Commands
 
 | Command | What it does |

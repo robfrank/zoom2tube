@@ -12,4 +12,9 @@ public interface RecordingSource {
     List<Meeting> list(LocalDate from, LocalDate to);
 
     void download(RecordingFile file, Path target);
+
+    /** A source that does not narrow by date is listed once, and the start date does not apply to it. */
+    default boolean listsByDate() {
+        return true;
+    }
 }
