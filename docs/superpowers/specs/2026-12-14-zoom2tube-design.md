@@ -1,6 +1,6 @@
 # zoom2tube: design
 
-Date: 2026-12-14. Status: draft, awaiting approval.
+Date: 2026-12-14. Status: approved 2026-12-14.
 
 Items marked **(proposed)** were filled in by the author and not discussed. Please check them.
 
