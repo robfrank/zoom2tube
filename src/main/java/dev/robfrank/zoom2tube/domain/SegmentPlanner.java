@@ -49,7 +49,7 @@ public final class SegmentPlanner {
     }
 
     private static int rank(RecordingFile file) {
-        int index = file.view() == null ? -1 : VIEW_PREFERENCE.indexOf(file.view());
+        int index = file.view() == null ? -1 : VIEW_PREFERENCE.indexOf(file.view().replace("(CC)", ""));
         return index < 0 ? VIEW_PREFERENCE.size() : index;
     }
 

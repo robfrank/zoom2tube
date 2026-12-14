@@ -58,6 +58,13 @@ class SegmentPlannerTest {
     }
 
     @Test
+    void captionedSpeakerViewRanksAsSpeakerView() {
+        assertThat(plan(meeting("Demo", ROME,
+                mp4("g", "gallery_view"), mp4("s", "shared_screen_with_speaker_view(CC)"))))
+                .singleElement().satisfies(s -> assertThat(s.chosen().id()).isEqualTo("s"));
+    }
+
+    @Test
     void ignoresNonMp4() {
         assertThat(plan(meeting("Demo", ROME,
                 file("a", "M4A", "audio_only", T1, true), file("c", "CHAT", "chat_file", T1, true)))).isEmpty();
