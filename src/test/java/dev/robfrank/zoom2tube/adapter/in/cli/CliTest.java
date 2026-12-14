@@ -117,7 +117,7 @@ class CliTest {
     void statusListsStatusTitleVideoIdAndError() {
         Instant at = Instant.parse("2026-12-14T09:00:00Z");
         state = new SyncState(LocalDate.parse("2026-12-14"), at, Map.of("f",
-                new SyncEntry("f", "m", at, "Demo", SyncStatus.FAILED, "yt9", "boom", at)));
+                new SyncEntry("f", "m", at, at, "Demo", SyncStatus.FAILED, "yt9", "boom", at)));
 
         assertThat(run("status")).isZero();
         assertThat(out.toString()).contains("FAILED", "Demo", "yt9", "boom");

@@ -161,6 +161,38 @@ class ZoomRecordingSourceTest {
     }
 
     @Test
+    void stalledDownloadThrows() throws IOException {
+        // Sends the headers and part of the body, then goes quiet.
+        try (var server = new java.net.ServerSocket(0)) {
+            var open = new java.util.ArrayList<java.net.Socket>();
+            var thread = Thread.ofVirtual().start(() -> {
+                try {
+                    while (true) {
+                        var socket = server.accept();
+                        open.add(socket);
+                        socket.getInputStream().read(new byte[4096]);
+                        socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nvid".getBytes());
+                        socket.getOutputStream().flush();
+                    }
+                } catch (IOException closed) {
+                    // the test is over
+                }
+            });
+            var source = new ZoomRecordingSource(URI.create(zoom.baseUrl()), URI.create(zoom.baseUrl() + "/v2"),
+                    "acc", "id", "shh", "user@example.com", Duration.ofMillis(1), Duration.ofMillis(300));
+            var file = download("http://localhost:" + server.getLocalPort() + "/rec", 10);
+
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10),
+                    () -> assertThatThrownBy(() -> source.download(file, dir.resolve("v.mp4")))
+                            .hasMessageContaining("stalled"));
+            assertThat(dir.resolve("v.mp4")).doesNotExist();
+            for (var socket : open) {
+                socket.close();
+            }
+        }
+    }
+
+    @Test
     void htmlDownloadThrows() {
         zoom.stubFor(get(urlPathEqualTo("/rec/1")).willReturn(
                 aResponse().withHeader("Content-Type", "text/html; charset=utf-8").withBody("No Permission")));

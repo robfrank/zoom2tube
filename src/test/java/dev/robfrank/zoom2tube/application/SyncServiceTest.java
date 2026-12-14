@@ -123,7 +123,7 @@ class SyncServiceTest {
     void interruptedUploadFoundByMarkerIsNotRepeated() {
         source.meetings.add(meeting("a", TODAY));
         publisher.uploads.add("zoom-id:a");
-        var attempted = new SyncEntry("a", "m-a", Instant.parse(TODAY), "Meeting a", UPLOADING, null, null,
+        var attempted = new SyncEntry("a", "m-a", Instant.parse(TODAY), Instant.parse(TODAY), "Meeting a", UPLOADING, null, null,
                 Instant.parse(TODAY));
         store.state = new SyncState(LocalDate.parse("2026-12-14"), null, new LinkedHashMap<>(Map.of("a", attempted)));
 
@@ -212,6 +212,52 @@ class SyncServiceTest {
         sync();
 
         assertThat(store.state.entries()).containsOnlyKeys("s");
+        assertThat(publisher.uploads).containsExactly("zoom-id:s");
+    }
+
+    private static Meeting demo(dev.robfrank.zoom2tube.domain.RecordingFile... files) {
+        return new Meeting("m", "Demo", Instant.parse(TODAY), ZoneOffset.UTC, List.of(files));
+    }
+
+    @Test
+    void processingFileThatLaterGetsItsIdLeavesNoGoneEntry() {
+        var gallery = file("g", "gallery_view", TODAY, true);
+        source.meetings.add(demo(gallery, file("invented@x", "shared_screen_with_speaker_view", TODAY, false)));
+        sync();
+        source.meetings.set(0, demo(gallery, file("s", "shared_screen_with_speaker_view", TODAY, true)));
+
+        SyncReport report = sync();
+
+        assertThat(report.failed()).isEmpty();
+        assertThat(report.uploaded()).hasSize(1);
+        assertThat(store.state.entries()).containsOnlyKeys("s");
+    }
+
+    @Test
+    void vanishedViewAfterLostResponseIsNotUploadedAgain() {
+        var gallery = file("g", "gallery_view", TODAY, true);
+        source.meetings.add(demo(gallery, file("s", "shared_screen_with_speaker_view", TODAY, true)));
+        publisher.loseNextResponse = true;
+        sync();
+        source.meetings.set(0, demo(gallery));
+
+        SyncReport report = sync();
+
+        assertThat(publisher.uploads).hasSize(1);
+        assertThat(report.failed()).isEmpty();
+        assertThat(store.state.entries().values()).singleElement()
+                .satisfies(e -> assertThat(e.status()).isEqualTo(UPLOADED));
+    }
+
+    @Test
+    void vanishedViewAfterUploadIsNotUploadedAgain() {
+        var gallery = file("g", "gallery_view", TODAY, true);
+        source.meetings.add(demo(gallery, file("s", "shared_screen_with_speaker_view", TODAY, true)));
+        sync();
+        source.meetings.set(0, demo(gallery));
+
+        sync();
+
         assertThat(publisher.uploads).containsExactly("zoom-id:s");
     }
 

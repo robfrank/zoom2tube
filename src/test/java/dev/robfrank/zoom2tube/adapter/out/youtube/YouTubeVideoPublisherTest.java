@@ -128,6 +128,24 @@ class YouTubeVideoPublisherTest {
     }
 
     @Test
+    void channelWithoutUploadsHasNoMarker() {
+        channel();
+        google.stubFor(get(urlPathEqualTo("/youtube/v3/playlistItems")).willReturn(aResponse().withStatus(404)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":{\"code\":404,\"errors\":[{\"reason\":\"playlistNotFound\"}]}}")));
+
+        assertThat(publisher().findByMarker("zoom-id:f", SINCE)).isEmpty();
+    }
+
+    @Test
+    void emptyPlaylistResponseHasNoMarker() {
+        channel();
+        google.stubFor(get(urlPathEqualTo("/youtube/v3/playlistItems")).willReturn(okJson("{}")));
+
+        assertThat(publisher().findByMarker("zoom-id:f", SINCE)).isEmpty();
+    }
+
+    @Test
     void stopsPagingPastSince() {
         channel();
         playlistPage(null, "p2", item("old", "zoom-id:x", "2026-12-01T10:00:00Z"));

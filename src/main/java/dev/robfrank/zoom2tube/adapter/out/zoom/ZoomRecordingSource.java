@@ -8,6 +8,7 @@ import dev.robfrank.zoom2tube.port.out.AuthFailedException;
 import dev.robfrank.zoom2tube.port.out.RecordingSource;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -17,7 +18,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,6 +28,12 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Reads one user's cloud recordings with a Server-to-Server OAuth app. */
 public final class ZoomRecordingSource implements RecordingSource {
@@ -44,6 +50,7 @@ public final class ZoomRecordingSource implements RecordingSource {
     private final String clientSecret;
     private final String user;
     private final Duration retryDelay;
+    private final Duration stallTimeout;
     private String token;
 
     private interface Call<T> {
@@ -59,6 +66,11 @@ public final class ZoomRecordingSource implements RecordingSource {
 
     public ZoomRecordingSource(URI oauthBase, URI apiBase, String accountId, String clientId, String clientSecret,
             String user, Duration retryDelay) {
+        this(oauthBase, apiBase, accountId, clientId, clientSecret, user, retryDelay, Duration.ofMinutes(2));
+    }
+
+    ZoomRecordingSource(URI oauthBase, URI apiBase, String accountId, String clientId, String clientSecret,
+            String user, Duration retryDelay, Duration stallTimeout) {
         this.oauthBase = oauthBase;
         this.apiBase = apiBase;
         this.accountId = accountId;
@@ -66,6 +78,7 @@ public final class ZoomRecordingSource implements RecordingSource {
         this.clientSecret = clientSecret;
         this.user = user;
         this.retryDelay = retryDelay;
+        this.stallTimeout = stallTimeout;
     }
 
     @Override
@@ -103,7 +116,7 @@ public final class ZoomRecordingSource implements RecordingSource {
             if (uri.getAuthority().equals(file.downloadUrl().getAuthority())) {
                 request.header("Authorization", "Bearer " + token());
             }
-            HttpResponse<InputStream> response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> response = sendForStream(request.build());
             try (InputStream body = response.body()) {
                 int status = response.statusCode();
                 if (status >= 300 && status < 400) {
@@ -117,7 +130,7 @@ public final class ZoomRecordingSource implements RecordingSource {
                 } else if (response.headers().firstValue("Content-Type").orElse("").startsWith("text/html")) {
                     throw new IllegalStateException("Zoom returned an HTML page instead of the recording");
                 } else {
-                    Files.copy(body, target, StandardCopyOption.REPLACE_EXISTING);
+                    copy(body, target);
                     if (file.size() > 0 && Files.size(target) != file.size()) {
                         throw new Transient("Incomplete download: got " + Files.size(target) + " of " + file.size()
                                 + " bytes");
@@ -127,6 +140,53 @@ public final class ZoomRecordingSource implements RecordingSource {
             }
         }
         throw new IllegalStateException("Too many redirects while downloading");
+    }
+
+    /** Waits a limited time for the headers; a request timeout could also cut off a long, healthy body. */
+    private HttpResponse<InputStream> sendForStream(HttpRequest request) throws IOException, InterruptedException {
+        var pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+        try {
+            return pending.get(stallTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            throw new Transient("Download stalled: no response");
+        } catch (ExecutionException e) {
+            throw new IOException("Download failed: " + e.getCause().getMessage(), e.getCause());
+        }
+    }
+
+    /** Copies the body, closing it when no bytes arrive for a while, so a dead connection cannot hang the run. */
+    private void copy(InputStream body, Path target) throws IOException {
+        AtomicLong lastRead = new AtomicLong(System.nanoTime());
+        AtomicBoolean stalled = new AtomicBoolean();
+        var watchdog = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().factory());
+        long tick = Math.max(1, stallTimeout.toMillis() / 4);
+        watchdog.scheduleAtFixedRate(() -> {
+            if (System.nanoTime() - lastRead.get() > stallTimeout.toNanos()) {
+                stalled.set(true);
+                try {
+                    body.close();
+                } catch (IOException ignored) {
+                    // the reader fails anyway
+                }
+            }
+        }, tick, tick, TimeUnit.MILLISECONDS);
+        try (OutputStream file = Files.newOutputStream(target)) {
+            byte[] buffer = new byte[65536];
+            for (int read = body.read(buffer); read >= 0; read = body.read(buffer)) {
+                file.write(buffer, 0, read);
+                lastRead.set(System.nanoTime());
+            }
+        } catch (IOException e) {
+            if (!stalled.get()) {
+                throw e;
+            }
+        } finally {
+            watchdog.shutdownNow();
+        }
+        if (stalled.get()) {
+            throw new Transient("Download stalled: no data for " + stallTimeout.toSeconds() + " seconds");
+        }
     }
 
     private JsonNode getJson(URI uri) {

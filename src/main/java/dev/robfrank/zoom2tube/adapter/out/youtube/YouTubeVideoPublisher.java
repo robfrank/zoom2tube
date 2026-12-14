@@ -66,13 +66,23 @@ public final class YouTubeVideoPublisher implements VideoPublisher {
             String uploads = channels.getFirst().getContentDetails().getRelatedPlaylists().getUploads();
             String page = null;
             do {
-                PlaylistItemListResponse response = client.playlistItems()
-                        .list(List.of("snippet", "status"))
-                        .setPlaylistId(uploads)
-                        .setMaxResults(50L)
-                        .setPageToken(page)
-                        .execute();
-                for (PlaylistItem item : response.getItems()) {
+                PlaylistItemListResponse response;
+                try {
+                    response = client.playlistItems()
+                            .list(List.of("snippet", "status"))
+                            .setPlaylistId(uploads)
+                            .setMaxResults(50L)
+                            .setPageToken(page)
+                            .execute();
+                } catch (GoogleJsonResponseException e) {
+                    // A channel that never had an upload has no uploads playlist yet.
+                    if (e.getStatusCode() == 404) {
+                        return Optional.empty();
+                    }
+                    throw e;
+                }
+                List<PlaylistItem> items = response.getItems() == null ? List.of() : response.getItems();
+                for (PlaylistItem item : items) {
                     var snippet = item.getSnippet();
                     // Newest first: nothing older than this can be ours.
                     if (snippet.getPublishedAt() != null && snippet.getPublishedAt().getValue() < since.toEpochMilli()) {

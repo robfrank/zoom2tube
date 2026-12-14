@@ -24,7 +24,7 @@ class JsonSyncStateStoreTest {
     private static SyncState sample() {
         Instant at = Instant.parse("2026-12-14T09:00:00Z");
         return new SyncState(LocalDate.parse("2026-12-14"), at,
-                Map.of("f", new SyncEntry("f", "m", at, "Demo", SyncStatus.FAILED, "yt", "boom", at)));
+                Map.of("f", new SyncEntry("f", "m", at, at, "Demo", SyncStatus.FAILED, "yt", "boom", at)));
     }
 
     @Test
