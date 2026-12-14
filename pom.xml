@@ -6,7 +6,7 @@
 
   <groupId>dev.robfrank</groupId>
   <artifactId>zoom2tube</artifactId>
-  <version>26.12.2</version>
+  <version>26.12.3-SNAPSHOT</version>
 
   <properties>
     <maven.compiler.release>25</maven.compiler.release>
