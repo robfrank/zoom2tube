@@ -6,12 +6,15 @@ import dev.robfrank.zoom2tube.port.in.SyncProgress;
 import dev.robfrank.zoom2tube.port.in.SyncReport;
 import dev.robfrank.zoom2tube.port.in.SyncRequest;
 import dev.robfrank.zoom2tube.port.out.AuthFailedException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintWriter;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.Objects;
+import java.util.Properties;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -19,11 +22,31 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.ScopeType;
 import picocli.CommandLine.Spec;
 
-@Command(name = "zoom2tube", mixinStandardHelpOptions = true,
+@Command(name = "zoom2tube", mixinStandardHelpOptions = true, versionProvider = Cli.Version.class,
         description = "Copies Zoom cloud recordings to YouTube as unlisted videos.")
 public final class Cli implements Runnable {
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /** Prints the Maven project version, which the build copies into {@code zoom2tube.properties}. */
+    static final class Version implements CommandLine.IVersionProvider {
+
+        @Override
+        public String[] getVersion() throws IOException {
+            var properties = new Properties();
+            try (InputStream in = Cli.class.getResourceAsStream("/zoom2tube.properties")) {
+                if (in != null) {
+                    properties.load(in);
+                }
+            }
+            return new String[] {"zoom2tube " + parse(properties.getProperty("version"))};
+        }
+
+        /** An unfiltered build leaves the placeholder behind; that is not a version. */
+        static String parse(String raw) {
+            return raw == null || raw.isBlank() || raw.contains("${") ? "unknown" : raw.strip();
+        }
+    }
 
     private final ProfileServices services;
 
