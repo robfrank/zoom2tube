@@ -47,7 +47,12 @@ public final class YouTubeAuth {
                 protected void onAuthorization(
                         com.google.api.client.auth.oauth2.AuthorizationCodeRequestUrl url) throws IOException {
                     url.set("prompt", "consent select_account");
-                    super.onAuthorization(url);
+                    String address = url.build();
+                    System.out.println("Please open the following address in your browser:");
+                    System.out.println("  " + address);
+                    if (BrowserOpener.open(address)) {
+                        System.out.println("Attempting to open that address in the default browser now...");
+                    }
                 }
             }.authorize(USER);
             var channels = build(credential).channels().list(List.of("id")).setMine(true).execute().getItems();
