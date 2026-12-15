@@ -155,20 +155,25 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
 
+      # By SHA, before anything is created: the branch may be gone when only failed jobs are rerun.
+      - name: Fetch the release commits
+        run: git fetch origin "$NEXT_SHA"
+
       # A draft is invisible and has no tag yet; publishing it later creates the tag on the release commit.
+      # Skipped when a rerun finds the draft from the first attempt.
       - name: Draft the release
-        run: gh release create "v$VERSION" dist/* --draft --target "$RELEASE_SHA" --title "v$VERSION" --generate-notes
+        run: |
+          gh release view "v$VERSION" >/dev/null 2>&1 ||
+            gh release create "v$VERSION" dist/* --draft --target "$RELEASE_SHA" --title "v$VERSION" --generate-notes
 
       # Fast-forward only, no force: if main moved while this ran, the push fails and cleanup drops the draft.
       - name: Move main to the next development version
-        run: |
-          git fetch origin "refs/heads/$BRANCH"
-          git push origin "$NEXT_SHA:refs/heads/main"
+        run: git push origin "$NEXT_SHA:refs/heads/main"
 
       - name: Publish the release
         run: |
           gh release edit "v$VERSION" --draft=false
-          git push origin --delete "$BRANCH"
+          git push origin --delete "$BRANCH" || true
 
   tap:
     needs: publish
@@ -212,7 +217,8 @@ jobs:
 
   cleanup:
     needs: [prepare, native, publish]
-    if: ${{ always() && needs.prepare.result != 'skipped' }}
+    # An empty next_sha means prepare stopped before it made anything: the version was never validated or used.
+    if: ${{ always() && needs.prepare.outputs.next_sha != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -222,9 +228,10 @@ jobs:
     steps:
       - name: Remove the temporary branch and any unpublished draft
         run: |
-          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          if [ -n "$NEXT_SHA" ] && [ "$main_sha" = "$NEXT_SHA" ]; then
-            echo "main is already at the next version; keeping the branch and draft so the publish job can be rerun"
+          # identical or ahead: main already holds the release commits, so the draft is all that is left to publish.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$NEXT_SHA...main" --jq .status 2>/dev/null || true)"
+          if [ "$status" = identical ] || [ "$status" = ahead ]; then
+            echo "main already holds the release commits; keeping the branch and draft so the publish job can be rerun"
             exit 0
           fi
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" || true

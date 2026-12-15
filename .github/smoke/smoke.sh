@@ -21,14 +21,16 @@ fi
 export ZOOM2TUBE_HOME="$home"
 
 fail() { echo "SMOKE FAILED: $1" >&2; exit 1; }
+# Windows prints CRLF and Git Bash keeps the CR, so compare without it.
+run() { local out; out="$("$@")" || return $?; printf '%s' "${out//$'\r'/}"; }
 
-output="$("${CMD[@]}" --version)" || fail "--version exited with $?"
+output="$(run "${CMD[@]}" --version)" || fail "--version exited with $?"
 [[ "$output" == "zoom2tube "* && "$output" != *unknown* ]] || fail "--version printed: $output"
 
-output="$("${CMD[@]}" status)" || fail "status exited with $?"
+output="$(run "${CMD[@]}" status)" || fail "status exited with $?"
 [[ "$output" == *"Start date: not set yet"* ]] || fail "status printed: $output"
 
-output="$(ZOOM2TUBE_FOLDER_PATH="$sample" "${CMD[@]}" sync --dry-run)" || fail "sync --dry-run exited with $?"
+output="$(ZOOM2TUBE_FOLDER_PATH="$sample" run "${CMD[@]}" sync --dry-run)" || fail "sync --dry-run exited with $?"
 expected="Would upload: Smoke's test - 2026-01-02"
 [[ "$output" == "$expected" ]] || fail "sync --dry-run printed: $output (expected: $expected)"
 

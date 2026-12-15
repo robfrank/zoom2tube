@@ -52,4 +52,27 @@ contains "$formula" 'bin.install "zoom2tube"'
 grep -v linux-arm64 "$work/SHA256SUMS" > "$work/short"
 if "$here/formula.sh" 1.2.3 "$work/short" >/dev/null 2>&1; then fail "formula.sh accepted a missing archive"; fi
 
+# Windows prints CRLF line endings, and Git Bash keeps the CR: the smoke test must not trip on it.
+# ZOOM2TUBE_CMD is split on spaces, so the shim lives in a path without one.
+shim_dir="$(mktemp -d)"
+trap 'rm -rf "$work" "$shim_dir"' EXIT
+cat > "$shim_dir/crlf-zoom2tube" <<'SHIM'
+#!/usr/bin/env bash
+case "$1" in
+  --version) printf 'zoom2tube 1.2.3\r\n' ;;
+  status) printf 'Start date: not set yet\r\nLast listing: never\r\n' ;;
+  sync) printf "Would upload: Smoke's test - 2026-01-02\r\n" ;;
+esac
+SHIM
+chmod +x "$shim_dir/crlf-zoom2tube"
+ZOOM2TUBE_CMD="$shim_dir/crlf-zoom2tube" bash "$here/../.github/smoke/smoke.sh" >/dev/null 2>&1 \
+  || fail "smoke.sh rejected output with CRLF line endings"
+
+# macOS tar would add ._ entries for extended attributes; the archive must hold only the two files.
+if command -v xattr >/dev/null 2>&1; then
+  xattr -w com.example.test 1 "$work/bin dir/zoom2tube" 2>/dev/null || true
+  tar_path="$("$here/package.sh" 1.2.3 macos arm64 "$work/bin dir/zoom2tube" "$work/out")"
+  [ "$(tar -tzf "$tar_path" | grep -c '\._')" = 0 ] || fail "archive holds AppleDouble entries"
+fi
+
 echo PASS

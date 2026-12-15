@@ -20,12 +20,13 @@ if [ "$os" = windows ]; then
   rm -f "$archive"
   # Windows runners have 7z; Git Bash has no zip. Elsewhere zip is the fallback.
   if command -v 7z >/dev/null 2>&1; then
-    (cd "$stage" && 7z a -tzip "$archive" . >&2)
+    (cd "$stage" && 7z a -tzip "$archive" "$(basename "$binary")" README.md >&2)
   else
-    (cd "$stage" && zip -qr "$archive" . >&2)
+    (cd "$stage" && zip -q "$archive" "$(basename "$binary")" README.md >&2)
   fi
 else
   archive="$outdir/$name.tar.gz"
-  tar -czf "$archive" -C "$stage" .
+  # COPYFILE_DISABLE stops macOS tar from adding ._ entries for extended attributes.
+  COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" "$(basename "$binary")" README.md
 fi
 echo "$archive"
