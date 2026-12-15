@@ -1,5 +1,11 @@
 name: Release
 
+# prepare:  sets the version, tests, and pushes the two release commits to a temporary branch.
+# native:   builds and smoke-tests the binaries from that branch, one runner per platform.
+# publish:  drafts the release with every file, moves main, then publishes the draft (which creates the tag).
+# tap:      updates the Homebrew formula.
+# cleanup:  removes the temporary branch, and a draft that never got published.
+# Nothing public changes until publish, so a failed native build leaves no tag and no release.
 on:
   workflow_dispatch:
     inputs:
@@ -11,9 +17,13 @@ on:
         description: "Next development version, e.g. 0.2.0-SNAPSHOT"
         required: true
         type: string
+      dry_run:
+        description: "Build and test everything, but publish nothing"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -22,12 +32,20 @@ concurrency:
 env:
   VERSION: ${{ inputs.version }}
   NEXT_VERSION: ${{ inputs.next_version }}
+  BRANCH: release/v${{ inputs.version }}
   MAVEN_ARGS: --batch-mode --no-transfer-progress
   SET_VERSION: org.codehaus.mojo:versions-maven-plugin:2.26.0:set
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_sha: ${{ steps.commits.outputs.release_sha }}
+      next_sha: ${{ steps.commits.outputs.next_sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check inputs
         run: |
@@ -45,32 +63,171 @@ jobs:
           java-version: 25
           cache: maven
 
-      - name: Check the tag is free
+      - name: Check the tag is free and clear leftovers of an earlier run
         run: |
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "::error::Tag v$VERSION already exists"
             exit 1
           fi
+          git push origin --delete "$BRANCH" 2>/dev/null || true
+          # Only a draft: a published release always has its tag, which was checked above.
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "v$VERSION" --yes
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Build and tag the release
+      - name: Commit the release and the next development version
+        id: commits
         run: |
           mvn "$SET_VERSION" -DgenerateBackupPoms=false -DnewVersion="$VERSION"
           mvn verify
           git commit -am "release: $VERSION"
-          git tag -a "v$VERSION" -m "v$VERSION"
-
-      - name: Set the next development version
-        run: |
+          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           mvn "$SET_VERSION" -DgenerateBackupPoms=false -DnewVersion="$NEXT_VERSION"
           git commit -am "release: prepare $NEXT_VERSION"
+          echo "next_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # Atomic: if main moved meanwhile, neither the commits nor the tag are pushed.
-      - name: Push main and tag
-        run: git push --atomic origin HEAD:main "v$VERSION"
+      - name: Push the temporary branch
+        run: git push origin "HEAD:refs/heads/$BRANCH"
 
-      - name: Create the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" target/zoom2tube.jar --verify-tag --title "v$VERSION" --generate-notes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jar
+          path: target/zoom2tube.jar
+          if-no-files-found: error
+
+  native:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, arch: arm64, runner: macos-latest, extra: --no-fallback, exe: zoom2tube }
+          - { os: linux, arch: x86_64, runner: ubuntu-22.04, extra: -march=compatibility, exe: zoom2tube }
+          - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, extra: --no-fallback, exe: zoom2tube }
+          - { os: windows, arch: x86_64, runner: windows-latest, extra: -march=compatibility, exe: zoom2tube.exe }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          java-version: 25
+          distribution: graalvm-community
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: maven
+      - name: Build the binary
+        run: mvn -Pnative -DskipTests "-Dnative.extraArgs=${{ matrix.extra }}" clean package
+      - name: Smoke test
+        run: bash .github/smoke/smoke.sh "target/${{ matrix.exe }}"
+      - name: Package
+        run: bash scripts/package.sh "$VERSION" "${{ matrix.os }}" "${{ matrix.arch }}" "target/${{ matrix.exe }}" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, native]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
+      NEXT_SHA: ${{ needs.prepare.outputs.next_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+
+      # A draft is invisible and has no tag yet; publishing it later creates the tag on the release commit.
+      - name: Draft the release
+        run: gh release create "v$VERSION" dist/* --draft --target "$RELEASE_SHA" --title "v$VERSION" --generate-notes
+
+      # Fast-forward only, no force: if main moved while this ran, the push fails and cleanup drops the draft.
+      - name: Move main to the next development version
+        run: |
+          git fetch origin "refs/heads/$BRANCH"
+          git push origin "$NEXT_SHA:refs/heads/main"
+
+      - name: Publish the release
+        run: |
+          gh release edit "v$VERSION" --draft=false
+          git push origin --delete "$BRANCH"
+
+  tap:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the tap token
+        if: ${{ env.TAP_TOKEN == '' }}
+        run: echo "::warning::TAP_TOKEN is not set; the Homebrew formula was not updated"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ env.TAP_TOKEN != '' }}
+        with:
+          ref: v${{ inputs.version }}
+          path: src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ env.TAP_TOKEN != '' }}
+        with:
+          repository: robfrank/homebrew-tap
+          token: ${{ secrets.TAP_TOKEN }}
+          path: tap
+      - name: Update the formula
+        if: ${{ env.TAP_TOKEN != '' }}
+        run: |
+          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p SHA256SUMS
+          mkdir -p tap/Formula
+          bash src/scripts/formula.sh "$VERSION" SHA256SUMS > tap/Formula/zoom2tube.rb
+          cd tap
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "The formula is already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/zoom2tube.rb
+          git commit -m "zoom2tube $VERSION"
+          git push
+
+  cleanup:
+    needs: [prepare, native, publish]
+    if: ${{ always() && needs.prepare.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEXT_SHA: ${{ needs.prepare.outputs.next_sha }}
+    steps:
+      - name: Remove the temporary branch and any unpublished draft
+        run: |
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ -n "$NEXT_SHA" ] && [ "$main_sha" = "$NEXT_SHA" ]; then
+            echo "main is already at the next version; keeping the branch and draft so the publish job can be rerun"
+            exit 0
+          fi
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" || true
+          if [ "$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "v$VERSION" -R "$GITHUB_REPOSITORY" --yes
+          fi
