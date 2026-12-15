@@ -1,6 +1,6 @@
 # Native binaries and Homebrew: design
 
-Date: 2026-12-15. Status: draft, for approval. Builder check done 2026-12-15.
+Date: 2026-12-15. Status: approved 2026-12-15. Builder check done 2026-12-15.
 
 Items marked **(call)** were decided by the author without discussion. Please check them.
 
@@ -59,7 +59,7 @@ People who are not Java developers can run `zoom2tube` as one file, with no Java
 4. **tap** (ubuntu): writes `Formula/zoom2tube.rb` into `robfrank/homebrew-tap` from the published archives' checksums and pushes it. It can be rerun on its own.
 5. If anything before **publish** fails, a final cleanup step deletes the temporary branch.
 
-The inputs stay `version` and `next_version`. The jar is still attached.
+The inputs stay `version` and `next_version`, plus a boolean `dry_run` **(call)** that stops before **publish**, so the native builds can be tested without releasing. The jar is still attached.
 
 ### Archives
 
@@ -100,9 +100,9 @@ CI also builds the Linux x86-64 binary and runs the smoke test on pull requests 
 
 Maven profile details and plugin versions (`native-maven-plugin`), the exact GraalVM flags, pinning actions to commit SHAs as in the existing workflows, the formula template, the layout of the sample folder, and the wording of README changes.
 
-## Needs a decision from the owner
+## Decided by the owner
 
-- **A license.** The repository has none. A public repository and the formula's `license` field need one; this blocks the first release. Proposal: Apache-2.0.
+- **License: Apache-2.0** (decided by the owner 2026-12-15); the repository is public.
 
 ## Other calls
 - **(call)** Linux binaries are built on Ubuntu 22.04 runners so they run on older glibc; x86-64 binaries use `-march=compatibility` so they start on any x86-64 CPU. ArcadeDB's release workflow records that the default build refuses to start on older CPUs and virtual machines.
