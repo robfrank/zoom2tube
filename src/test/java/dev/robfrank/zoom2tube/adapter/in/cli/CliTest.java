@@ -62,6 +62,19 @@ class CliTest {
     }
 
     @Test
+    void printsVersion() {
+        assertThat(run("--version")).isZero();
+        assertThat(out.toString()).matches("zoom2tube \\d+\\.\\d+\\.\\d+(-SNAPSHOT)?\\R");
+    }
+
+    @Test
+    void unfilteredVersionIsUnknown() {
+        assertThat(Cli.Version.parse("${project.version}")).isEqualTo("unknown");
+        assertThat(Cli.Version.parse(null)).isEqualTo("unknown");
+        assertThat(Cli.Version.parse("26.12.3")).isEqualTo("26.12.3");
+    }
+
+    @Test
     void profileDefaultsToDefault() {
         run("sync");
         assertThat(profile).isEqualTo("default");
