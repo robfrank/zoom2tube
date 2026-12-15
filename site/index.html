@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>zoom2tube: copy Zoom recordings to YouTube</title>
+  <meta name="description" content="zoom2tube is a command-line tool that copies your Zoom cloud recordings to your own YouTube channel as unlisted videos.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>zoom2tube</h1>
+  <p>zoom2tube is a free, open-source command-line program. It copies your own Zoom recordings, from the Zoom cloud or from a folder on your computer, to your own YouTube channel as <strong>unlisted</strong> videos, and it never uploads the same recording twice.</p>
+
+  <h2>How it works</h2>
+  <ol>
+    <li>You give it access to your Zoom recordings with credentials you create in your own Zoom account.</li>
+    <li>You sign in to your own Google account once, in your browser, and allow it to upload videos to your YouTube channel.</li>
+    <li>You run <code>zoom2tube sync</code>, by hand or on a schedule. New recordings are downloaded to a temporary file on your computer, uploaded to YouTube, and the temporary file is deleted.</li>
+  </ol>
+
+  <h2>Install</h2>
+  <pre>brew install robfrank/tap/zoom2tube</pre>
+  <p>Programs for macOS, Linux and Windows are on the <a href="https://github.com/robfrank/zoom2tube/releases/latest">releases page</a>. The <a href="https://github.com/robfrank/zoom2tube#readme">README</a> has the setup steps.</p>
+
+  <h2>Your data</h2>
+  <p>zoom2tube runs on your computer. It has no server and sends nothing to its developer. Read the <a href="privacy.html">privacy policy</a>.</p>
+
+  <footer>
+    <a href="https://github.com/robfrank/zoom2tube">Source code</a> (Apache-2.0) &middot; <a href="privacy.html">Privacy policy</a>
+  </footer>
+</body>
+</html>

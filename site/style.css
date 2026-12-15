@@ -1,0 +1,6 @@
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
+a { color: #0b57d0; }
+code, pre { background: #f2f4f7; border-radius: 4px; }
+code { padding: 0.1em 0.3em; }
+pre { padding: 0.8em 1em; overflow-x: auto; }
+footer { margin-top: 3rem; font-size: 0.9em; color: #57606a; }
