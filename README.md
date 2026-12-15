@@ -8,6 +8,22 @@ Before you use it, know that:
 - The first `sync` starts from that day. Older recordings need `--since`.
 - Videos you uploaded by hand are not recognised, so `--since` over those dates uploads them again.
 
+## Install
+
+**Homebrew** (macOS on Apple Silicon, and Linux):
+
+```sh
+brew install robfrank/tap/zoom2tube
+```
+
+**Download** the archive for your system from the [latest release](https://github.com/robfrank/zoom2tube/releases/latest): macOS Apple Silicon, Linux x86-64, Linux ARM64 or Windows x86-64. Each is a single program that needs no Java. Check it against `SHA256SUMS`, unpack it and put `zoom2tube` somewhere on your `PATH`.
+
+- **macOS:** the binary is not signed, so a downloaded copy is blocked the first time. Allow it with `xattr -d com.apple.quarantine zoom2tube`. Homebrew installs are not affected.
+- **Windows:** run `zoom2tube.exe` from a terminal.
+- **Any system with Java 25:** the release also has `zoom2tube.jar`; run it with `java -jar zoom2tube.jar`.
+
+The examples below use `java -jar zoom2tube.jar`; with a binary, write `zoom2tube` instead.
+
 ## Build
 
 Needs Java 25 or later and Maven.
@@ -16,6 +32,25 @@ Needs Java 25 or later and Maven.
 mvn verify
 java -jar target/zoom2tube.jar --help
 ```
+
+To build the native binary, use a GraalVM 25 JDK:
+
+```sh
+mvn -Pnative -DskipTests clean package
+.github/smoke/smoke.sh target/zoom2tube
+```
+
+### Native build metadata
+
+The native binary needs a record of what the Google libraries and Jackson load by reflection, kept in `src/main/resources/META-INF/native-image/`. After a dependency change that breaks the native build, record it again with GraalVM 25 as `JAVA_HOME`, after `mvn package`:
+
+```sh
+scripts/record-metadata.sh auth
+scripts/record-metadata.sh sync
+scripts/record-metadata.sh status
+```
+
+Each run is merged into the committed files. Run `auth` and `sync` with a real account, so the sign-in and the upload are recorded.
 
 ## Zoom setup
 
